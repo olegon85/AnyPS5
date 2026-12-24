@@ -30,6 +30,7 @@ struct SgprValue {
     std::int32_t attributeId = -1;
     std::uint32_t constant = 0;
     std::vector<std::uint32_t> loadPcs;
+    std::uint32_t descriptorWords = 0;
 };
 
 using ScalarBank = std::array<SgprValue, kScalarSlotCount>;
@@ -76,6 +77,15 @@ void clearScalarRange(ScalarBank& sgprs, const RdnaOperand& dst, std::uint32_t s
     for (std::uint32_t i = 0u; i < size && slot + i < sgprs.size(); i++) {
         sgprs[slot + i] = SgprValue{};
     }
+}
+
+bool bufferDescriptorIntact(const ScalarBank& sgprs, std::uint32_t slot) {
+    const auto& first = sgprs[slot];
+    for (std::uint32_t i = 1u; i < first.descriptorWords && slot + i < sgprs.size(); i++) {
+        const auto& word = sgprs[slot + i];
+        if (word.kind != SgprValueKind::Buffer || word.loadPcs != first.loadPcs) return false;
+    }
+    return true;
 }
 
 bool tryConstantOperand(const ScalarBank& sgprs, const RdnaOperand& operand, std::uint32_t& value) {
@@ -583,6 +593,7 @@ EmbeddedFetchPlan EmbeddedVertexFetchAnalyzer::Analyze(const RdnaProgram& progra
                             dst.kind = SgprValueKind::Buffer;
                             dst.attributeId = bufferAttributeFromOffset(rawOffset, i);
                             dst.loadPcs.push_back(inst.programCounter);
+                            dst.descriptorWords = decodedDstSize(inst);
                         }
                     } else if (isScalarOperand(inst.source1) && scalarSlot(inst.source1) < sgprs.size() && sgprs[scalarSlot(inst.source1)].kind == SgprValueKind::Attribute && (inst.memoryOffset & 0x3u) == 0u) {
                         const auto attribute = sgprs[scalarSlot(inst.source1)];
@@ -593,6 +604,7 @@ EmbeddedFetchPlan EmbeddedVertexFetchAnalyzer::Analyze(const RdnaProgram& progra
                             dst.attributeId = attribute.attributeId;
                             dst.loadPcs = attribute.loadPcs;
                             dst.loadPcs.push_back(inst.programCounter);
+                            dst.descriptorWords = decodedDstSize(inst);
                         }
                     } else {
                         clearScalarRange(sgprs, inst.destination, decodedDstSize(inst));
@@ -636,7 +648,7 @@ EmbeddedFetchPlan EmbeddedVertexFetchAnalyzer::Analyze(const RdnaProgram& progra
                     }
                 }
             } else if (isFormattedBufferLoad(inst.op)) {
-                if (isVectorOperand(inst.source0) && inst.source0.reg < vgprIsIndex.size() && vgprIsIndex[inst.source0.reg] && isScalarOperand(inst.source1) && scalarSlot(inst.source1) < sgprs.size() && sgprs[scalarSlot(inst.source1)].kind == SgprValueKind::Buffer) {
+                if (isVectorOperand(inst.source0) && inst.source0.reg < vgprIsIndex.size() && vgprIsIndex[inst.source0.reg] && isScalarOperand(inst.source1) && scalarSlot(inst.source1) < sgprs.size() && sgprs[scalarSlot(inst.source1)].kind == SgprValueKind::Buffer && bufferDescriptorIntact(sgprs, scalarSlot(inst.source1))) {
                     const auto& buffer = sgprs[scalarSlot(inst.source1)];
                     if (plan.loads.empty()) {
                         if (!vertexOffsetConflict) {
