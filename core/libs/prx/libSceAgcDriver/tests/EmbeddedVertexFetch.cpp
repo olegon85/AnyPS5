@@ -125,6 +125,23 @@ int NoCarryOffsets() {
     return failures;
 }
 
+int StaleDescriptorWord() {
+    int failures = 0;
+    const std::array<std::uint32_t, 8> intact{0xf4000004u | (2u << 6u), 0xfa00000cu, 0xf4080005u, 2u << 25u, 0x02140b08u, 0xe00c2000u, 0x80000b0au, 0xbf810000u};
+    std::array<std::uint32_t, 9> stale{0xf4000004u | (2u << 6u), 0xfa00000cu, 0xf4080005u, 2u << 25u, 0xbe810305u, 0x02140b08u, 0xe00c2000u, 0x80000b0au, 0xbf810000u};
+    const auto intactPlan = EmbeddedVertexFetchAnalyzer{}.Analyze(RdnaInstructionDecoder{}.Decode(intact), AttributeTable, BufferTable, 0, 16, 32);
+    const auto stalePlan = EmbeddedVertexFetchAnalyzer{}.Analyze(RdnaInstructionDecoder{}.Decode(stale), AttributeTable, BufferTable, 0, 16, 32);
+    if (intactPlan.loads.size() != 1) {
+        std::fprintf(stderr, "stale descriptor: the intact program lost its fetch\n");
+        ++failures;
+    }
+    if (stalePlan.loads.size() != 0) {
+        std::fprintf(stderr, "stale descriptor: a scalar write to word 1 left the fetch planned\n");
+        ++failures;
+    }
+    return failures;
+}
+
 }
 
 int main() {
@@ -134,5 +151,6 @@ int main() {
     failures += Expect("width 0", 0x00000320u, 0x00000000u, 0u);
     failures += Expect("width above 32", 0x00000320u, 0x007f0000u, 0x320u);
     failures += NoCarryOffsets();
+    failures += StaleDescriptorWord();
     return failures == 0 ? 0 : 1;
 }
